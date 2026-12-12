@@ -11,7 +11,7 @@
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;background:#000;overflow:hidden;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff;-webkit-tap-highlight-color:transparent}
-#app{position:fixed;top:0;bottom:0;left:50%;transform:translateX(-50%);height:100%;aspect-ratio:9/16;max-width:100vw;overflow:hidden;background:#111}
+#app{position:fixed;inset:0;width:100vw;height:100%;height:100dvh;overflow:hidden;background:#111}
 #gl{position:absolute;inset:0;width:100%!important;height:100%!important;display:block}
 .ov{position:absolute;pointer-events:none}
 .hide{display:none!important}
@@ -88,7 +88,7 @@ input[type=color]{height:38px;padding:2px}.cols{display:grid;grid-template-colum
 
 <div id="set" class="hide">
   <button id="closeSet" class="btn">✕ Tutup</button>
-  <h2>Pengaturan Kantor <span style="font-size:12px;color:#ffd54a">• versi 7</span></h2>
+  <h2>Pengaturan Kantor <span style="font-size:12px;color:#ffd54a">• versi 9</span></h2>
   <p id="liveWarn" class="note hide" style="color:#ff6b6b;font-weight:700">⚠ Live sedang berjalan — layar ini bisa terlihat penonton. Tutup secepatnya.</p>
   <div class="tabs">
     <button data-t="t1" class="on">Karakter</button><button data-t="t2">Otak AI</button><button data-t="t3">Suara</button>
@@ -153,6 +153,8 @@ input[type=color]{height:38px;padding:2px}.cols{display:grid;grid-template-colum
     <label>Lama voting (detik)</label><input data-k="voteSecs" type="number">
     <label>Jeda antar jawaban (detik)</label><input data-k="minGap" type="number">
     <label>Target like</label><input data-k="likeGoal" type="number">
+    <label>Sapa penonton masuk, follow & gift (pakai suara)</label><select data-k="greet"><option value="on">Ya</option><option value="off">Tidak</option></select>
+    <label>Jeda minimal antar sapaan penonton masuk (detik)</label><input data-k="greetGap" type="number">
     <p class="note">Perintah kamera dari komentar: !kiri !kanan !jendela !pintu !monitor !neon (semua mode).</p>
   </div>
 
@@ -210,7 +212,7 @@ const DEF = {
   ttsModel: 'gemini-3.1-flash-tts-preview', voiceMode: 'google',
   ttsStyle: "Casual, warm Indonesian like a real voice note to a friend, never like a presenter. Emotion follows the words: softer on sad lines, a smile on encouraging lines, playful on jokes. Read the transcript exactly, add nothing. Do not read these instructions. TRANSCRIPT:",
   ttUser: '', ttProv: 'euler', mode: 'curhat', storyTheme: 'misteri di kantor tengah malam', voteSecs: 30, minGap: 3, likeGoal: 200000,
-  exposure: 1, quality: 'mid', design: null,
+  exposure: 1, quality: 'mid', design: null, greet: 'on', greetGap: 40,
   limClaudeHour: 150, limTtsHour: 300, limPerMin: 12, limTokDay: 400000, idleMin: 3, maxLiveHours: 4, lockMin: 3, blockList: ''
 };
 const DEFAULT_CHARS = { // sesuai gambar referensi
@@ -834,11 +836,11 @@ function onEvent(e) {
     lastChat = Date.now();
     gifts[e.nick || e.user] = (gifts[e.nick || e.user] || 0) + (e.diamonds || 1); updGift();
     giftBoost[e.user] = (giftBoost[e.user] || 0) + (e.diamonds || 1); queue.forEach(q => { if (q.user === e.user) q.pr = giftBoost[e.user]; });
-    toast(`🎁 ${e.nick} kirim ${e.gift} x${e.count}`, 'gift'); burst(Math.min(150, 30 + e.diamonds * 2)); setExpr('senang');
+    toast(`🎁 ${e.nick} kirim ${e.gift} x${e.count}`, 'gift'); shoutAdd('gifts', e.nick || e.user); burst(Math.min(150, 30 + e.diamonds * 2)); setExpr('senang');
     if (S.mode === 'cerita') voteIn(e.user, null, 5);
   } else if (e.type === 'like') { likes = e.total || likes + (e.count || 1); updLike(); if (likes >= S.likeGoal && !onEvent.goal) { onEvent.goal = 1; burst(150); toast('🎉 TARGET LIKE TERCAPAI!', 'gift'); } }
-  else if (e.type === 'follow') toast(`💜 Makasih udah follow, ${e.nick}!`, 'gift');
-  else if (e.type === 'join') toast(`👋 Halo ${e.nick}, selamat datang di kantor!`);
+  else if (e.type === 'follow') { toast(`💜 Makasih udah follow, ${e.nick}!`, 'gift'); shoutAdd('follows', e.nick || e.user); }
+  else if (e.type === 'join') { toast(`👋 Halo ${e.nick}, selamat datang di kantor!`); shoutAdd('joins', e.nick || e.user); }
   else if (e.type === 'status') { $('#ttStat').textContent = 'Status: ' + e.msg; log(e.msg); }
 }
 
@@ -871,6 +873,25 @@ async function curhatStep() {
     await sleep(350);
   }
   lookAt('npc'); await sleep(1000); hideCard(); setExpr('netral');
+}
+// ---- SAPAAN SUARA (tanpa AI, hemat) ----
+const shout = { gifts: [], follows: [], joins: [] }, lastShout = { gifts: 0, follows: 0, joins: 0 };
+const nameOk = v => { const n = String(v || '').replace(/[^\p{L}\p{N} ._-]/gu, '').replace(/[._-]+/g, ' ').trim().slice(0, 20); return n && !BAD.test(n) && !LINK.test(n) ? n : ''; };
+function shoutAdd(kind, nick) { if (S.greet === 'off' || !running) return; const n = nameOk(nick); if (n && !shout[kind].includes(n)) { shout[kind].push(n); if (shout[kind].length > 30) shout[kind].shift(); } }
+const nameList = a => a.length <= 3 ? a.join(a.length === 2 ? ' dan ' : ', ').replace(/, ([^,]*)$/, ' dan $1') : `${a.slice(0, 3).join(', ')}, dan ${a.length - 3} teman lainnya`;
+async function maybeShout() {
+  if (S.greet === 'off') return false;
+  const now = Date.now(), gap = { gifts: 12e3, follows: 20e3, joins: (+S.greetGap || 40) * 1000 };
+  const kind = ['gifts', 'follows', 'joins'].find(k => shout[k].length && now - lastShout[k] > gap[k]); if (!kind) return false;
+  const names = shout[kind].splice(0), x = nameList(names); lastShout[kind] = now;
+  const pick = a => a[Math.floor(Math.random() * a.length)], office = (S.officeName || '').toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
+  const text = kind === 'gifts' ? pick([`Makasih banyak ${x} buat giftnya! Curhatan kalian aku dahulukan ya.`, `Wah, ${x}, makasih giftnya! Kalian bikin kantor makin semangat.`])
+    : kind === 'follows' ? pick([`Makasih udah follow, ${x}! Selamat bergabung di keluarga kantor curhat.`, `${x}, makasih followNya ya, jangan lupa mampir lagi!`])
+    : pick([`Halo ${x}, selamat datang di ${office}! Lagi ada yang dipikirin? Ketik aja di komentar.`, `Eh ada ${x}! Selamat datang, sini duduk dulu. Mau curhat apa malam ini?`, `Halo ${x}, makasih udah mampir. Jangan sungkan cerita ya.`]);
+  const who = S.cam === 'duo' ? pick(['wrigzz', 'nadia']) : S.host;
+  setExpr('senang'); card(kind === 'gifts' ? '🎁 TERIMA KASIH' : kind === 'follows' ? '💜 MAKASIH FOLLOW' : '👋 SELAMAT DATANG', x, '');
+  await speak(text, who, d => subtitle(text, d)); await sleep(500); hideCard(); setExpr('netral');
+  return true;
 }
 const FILLERS = ['Kantor curhat lagi buka nih. Lagi galau, bingung, atau capek? Ketik aja di kolom komentar, nanti aku jawab satu per satu.', 'Yang baru masuk, selamat datang! Di sini kamu boleh curhat apa aja, ketik di komentar ya.', 'Jangan dipendam sendirian. Ceritain di komentar, kita cari jalan keluarnya bareng-bareng.'];
 
@@ -929,6 +950,7 @@ async function mainLoop() {
   runStart = Date.now(); lastChat = Date.now(); errStreak.Claude = 0; badJson = 0;
   while (running) {
     if (Date.now() - runStart > (+S.maxLiveHours || 4) * 3600e3) { trip(`Durasi live melewati ${S.maxLiveHours} jam`); break; }
+    if (await maybeShout()) { await sleep(800); continue; }
     setIdle(idle());
     if (idle() || Date.now() < coolUntil) { await sleep(1500); continue; }
     try { if (S.mode === 'curhat') await curhatStep(); else if (S.mode === 'cerita') await storyStep(); else await quizStep(); }
@@ -969,7 +991,7 @@ function ttConnect() {
   }
   tt.onclose = e => {
     if (!ttWant) return;
-    if (e.code >= 4000 && e.code < 5000) { ttWant = false; status(false, 'Ditolak layanan (' + e.code + ')'); report('TINGGI', 'TIKTOK', `Koneksi ditolak (${e.code} ${e.reason || ''}) — cek key/kuota layanan komentar`); return; }
+    if (e.code >= 4000 && e.code < 5000) { ttWant = false; const why = { 4404: 'Akun belum LIVE atau username salah. Mulai LIVE dulu, lalu tekan Sambungkan.', 4005: 'LIVE sudah selesai.', 4401: 'Key Euler salah atau pengaturan tidak valid.', 4429: 'Terlalu banyak koneksi (batas paket gratis Euler).', 4500: 'TikTok memutus koneksi, coba Sambungkan lagi.' }[e.code] || `Ditolak layanan (${e.code})`; status(false, why); log('TikTok: ' + why); report(e.code === 4404 || e.code === 4005 ? 'INFO' : 'TINGGI', 'TIKTOK', `${e.code}: ${why}`); return; }
     if (++ttRetry > 8) { ttWant = false; status(false, 'Gagal 8x, sambung ulang dihentikan'); report('SEDANG', 'TIKTOK', 'Koneksi putus berulang, sambung ulang dihentikan otomatis'); return; }
     status(false, `Terputus (${e.code}), sambung ulang ${ttRetry}/8…`); setTimeout(ttConnect, Math.min(30000, 3000 * ttRetry));
   };
@@ -995,7 +1017,14 @@ $('#bStart').onclick = async () => {
   if (!running && !CK) return showLock(hasSec() ? 'unlock' : 'setup'); initAudio(); running = !running; $('#bStart').textContent = running ? '⏸ Jeda' : '▶ Mulai';
   if (running) { try { await navigator.wakeLock?.request('screen'); } catch {} mainLoop(); }
 };
-$('#bLive').onclick = async () => { initAudio(); try { await document.documentElement.requestFullscreen(); } catch {} $('#ctl').classList.add('hide'); toast('Mode Live aktif. Ketuk 2x layar untuk tampilkan tombol.'); };
+$('#bLive').onclick = async () => {
+  initAudio(); let ok = true;
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch { ok = false; }
+  try { await screen.orientation.lock('portrait'); } catch {}
+  $('#ctl').classList.add('hide');
+  toast(ok ? 'Mode Live aktif. Ketuk 2x layar untuk tombol.' : 'Layar penuh gagal: matikan "Situs desktop" di menu Chrome lalu coba lagi.');
+};
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) $('#ctl').classList.remove('hide'); });
 let lastTap = 0; $('#app').addEventListener('click', () => { const n = Date.now(); if (n - lastTap < 350) $('#ctl').classList.toggle('hide'); lastTap = n; });
 $('#tClaude').onclick = async () => { try { const r = await askClaude('Jawab singkat dalam bahasa Indonesia.', 'Sapa penonton live dalam 1 kalimat.', 60); log('Otak AI OK: ' + r); } catch (e) { log('Otak AI GAGAL: ' + e.message); } };
 $('#tTTS').onclick = () => speak(`Halo semuanya, aku ${host().nama}. Selamat datang di ${S.officeName}!`, S.host);
